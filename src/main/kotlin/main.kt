@@ -29,9 +29,7 @@ fun loadQueries(resourcePath: String): Map<String, QueryEntry> {
     }.toMap()
 }
 
-// ============================================================================
-// OPERAÇÃO DE INSERT PROGRAMADA EM KOTLIN: INSERT INTO VIGIA (CC, IdLocal)
-// ============================================================================
+// OPERAÇÃO DE INSERT
 fun handleInsertVigia(connection: Connection) {
     println("\n--- Atribuir Vigilante a um Local de Exame ---")
 
@@ -55,6 +53,14 @@ fun handleInsertVigia(connection: Connection) {
     // O professor não pode realizar exame como aluno no mesmo local
     val checkConflitoAlunoSql = "SELECT 1 FROM exame WHERE cc = ? AND IdLocal = ?"
 
+    // Professor tem de pertencer a instituicao do local que invigila
+    val checkInstituicaoSql = """
+        SELECT 1
+        FROM professor pr, local_exame l
+        WHERE pr.cc = ? AND l.IdLocal = ?
+          AND pr.IdInstituicao <> l.IdInstituicao
+    """.trimIndent()
+
     // Professor não pode estar habilitado a lecionar (MINISTRA) a disciplina avaliada nesse local
     val checkConflitoMinistraSql = """
         SELECT d.Designacao
@@ -65,6 +71,8 @@ fun handleInsertVigia(connection: Connection) {
         WHERE e.IdLocal = ? AND m.cc = ?
         LIMIT 1
     """.trimIndent()
+
+
 
     // Professor não pode vigiar outro local na mesma DataExame e Hora
     val checkConflitoHorarioSql = """
@@ -90,7 +98,18 @@ fun handleInsertVigia(connection: Connection) {
             stmt.executeQuery().use { it.next() }
         }
         if (hasExamConflict) {
-            println("\nOperação recusada: O utilizador '$cc' está inscrito como aluno no local $idLocal.\n")
+            println("\nOperacao recusada: O utilizador '$cc' esta inscrito como aluno no local $idLocal.\n")
+            connection.rollback()
+            return
+        }
+
+        val wrongInstitution = connection.prepareStatement(checkInstituicaoSql).use { stmt ->
+            stmt.setString(1, cc)
+            stmt.setInt(2, idLocal)
+            stmt.executeQuery().use { it.next() }
+        }
+        if (wrongInstitution) {
+            println("\nOperacao recusada: O professor vigilante '$cc' nao pertence a instituicao do local $idLocal.\n")
             connection.rollback()
             return
         }
@@ -103,7 +122,7 @@ fun handleInsertVigia(connection: Connection) {
             }
         }
         if (conflictingSubject != null) {
-            println("\nOperação recusada: O professor '$cc' está habilitado a lecionar '$conflictingSubject', disciplina avaliada no local $idLocal.\n")
+            println("\nOperacao recusada: O professor vigilante '$cc' esta habilitado a lecionar '$conflictingSubject', disciplina avaliada no local $idLocal.\n")
             connection.rollback()
             return
         }
@@ -117,12 +136,12 @@ fun handleInsertVigia(connection: Connection) {
                     val sala = rs.getString("sala")
                     val data = rs.getDate("DataExame")
                     val hora = rs.getTime("Hora")
-                    "Local $existingLocal (Sala $sala) no dia $data às $hora"
+                    "Local $existingLocal (Sala $sala) no dia $data as $hora"
                 } else null
             }
         }
         if (scheduleConflict != null) {
-            println("\nOperação recusada: O professor '$cc' já está a vigiar o $scheduleConflict.\n")
+            println("\nOperacao recusada: O professor vigilante '$cc' ja esta a vigiar o $scheduleConflict.\n")
             connection.rollback()
             return
         }
@@ -135,7 +154,7 @@ fun handleInsertVigia(connection: Connection) {
         }
 
         connection.commit()
-        println("\nSucesso! Vigilante (CC: $cc) atribuído ao local $idLocal.\n")
+        println("\nSucesso. Vigilante (CC: $cc) atribuido ao local $idLocal.\n")
     } catch (e: SQLException) {         // Se falhar, executa o rollback
         connection.rollback()
         printFriendlySqlError(e)
@@ -147,26 +166,63 @@ fun handleInsertVigia(connection: Connection) {
 
 fun printFriendlySqlError(e: SQLException) {
     val message = when (e.sqlState) {
-        "23505" -> "Este professor já está atribuído como vigilante neste local (registo duplicado)."
-        "23503" -> "O CC indicado ou o IdLocal não existem na base de dados."
-        "23514" -> "Os dados violam uma restrição da base de dados."
+        "23505" -> "Este professor ja esta atribuido como vigilante neste local (registo duplicado)."
+        "23503" -> "O professor vigilante indicado ou o IdLocal nao existem na base de dados."
+        "23514" -> "Os dados violam uma restricao da base de dados."
         else -> "Erro na base de dados [${e.sqlState}]: ${e.message}"
     }
-    println("\nOperação cancelada: $message\n")
+    println("\nOperacao cancelada: $message\n")
 }
 
 
 // Execução dos SELECTs lidos de queries.sql (Alíneas a - k)
 fun executeAndPrintTable(connection: Connection, query: QueryEntry) {
-    println("\n>>> A executar [${query.key}) ${query.description}]...\n")
+    println("\n>>> A executar [${query.key}) ${query.description}]...")
     val cleanSql = query.sql.removeSuffix(";")
 
-    connection.createStatement().use { stmt ->
-        stmt.executeQuery(cleanSql).use { rs ->
+    // Recolhe o input X para as alíneas parametrizadas (c, e, g, i, k)
+    val parameter: Any? = when (query.key) {
+        "c" -> {
+            print("Introduza o ID do Local de Prova (X): ")
+            val idLocal = readlnOrNull()?.trim()?.toIntOrNull()
+            if (idLocal == null) {
+                println("Erro de validacao: O ID do local deve ser um número inteiro positivo.\n")
+                return
+            }
+            idLocal
+        }
+        "e", "g", "k" -> {
+            print("Introduza a Designação da Disciplina (ex: Portugues, Matematica): ")
+            val disciplina = readlnOrNull()?.trim().orEmpty()
+            if (disciplina.isBlank()) {
+                println("Erro de validacao: A disciplina nao pode estar vazia.\n")
+                return
+            }
+            disciplina
+        }
+        "i" -> {
+            print("Introduza o Nome do Aluno (ex: A1): ")
+            val nomeAluno = readlnOrNull()?.trim().orEmpty()
+            if (nomeAluno.isBlank()) {
+                println("Erro de validacao: O nome do aluno nao pode estar vazio.\n")
+                return
+            }
+            nomeAluno
+        }
+        else -> null
+    }
+
+    println()
+    connection.prepareStatement(cleanSql).use { stmt ->
+        if (parameter != null) {
+            stmt.setObject(1, parameter)
+        }
+        stmt.executeQuery().use { rs ->
             printResultSetAsTable(rs)
         }
     }
 }
+
 
 fun printResultSetAsTable(rs: ResultSet) {
     val meta = rs.metaData
@@ -210,22 +266,22 @@ fun main() {
 
     try {
         DriverManager.getConnection(url, user, password).use { connection ->
-            println("Ligação à base de dados estabelecida com sucesso!")
+            println("Ligacao a base de dados estabelecida com sucesso!")
 
             while (true) {
                 println("====================================================")
-                println("Selecione a operação a executar:")
+                println("Selecione a operacao a executar:")
                 queries.values.forEach { q ->
                     println("  [${q.key}] [SELECT] ${q.description}")
                 }
                 println("  [l] [INSERT] Atribuir vigilante a um local (VIGIA)")
                 println("  [0] Sair")
                 println("====================================================")
-                print("Opção: ")
+                print("Opcao: ")
 
                 val input = readlnOrNull()?.trim()?.lowercase() ?: break
                 if (input == "0" || input == "sair") {
-                    println("A encerrar aplicação...")
+                    println("A encerrar aplicacao...")
                     break
                 }
 
@@ -238,11 +294,11 @@ fun main() {
                             println("\nErro ao executar a query '$input': ${e.message}\n")
                         }
                     }
-                    else -> println("\nOpção inválida '$input'. Tente novamente.\n")
+                    else -> println("\nOpcao invalida '$input'. Tente novamente.\n")
                 }
             }
         }
     } catch (e: Exception) {
-        println("Erro de ligação ao PostgreSQL: ${e.message}")
+        println("Erro de ligacao ao PostgreSQL: ${e.message}")
     }
 }
