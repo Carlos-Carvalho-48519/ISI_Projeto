@@ -35,7 +35,7 @@ FROM exame e
          JOIN utilizador u ON u.cc = e.cc
 WHERE e.estado = 'Faltou'
 GROUP BY u.cc, u.nome
-ORDER BY num_faltas DESC, u.cc DESC;  -- o resultado esperado desempata por CC decrescente
+ORDER BY num_faltas DESC, u.cc DESC;
 
 -- e) (AG) Faltas à prova X da 1ª fase
 SELECT u.cc, u.nome AS aluno
