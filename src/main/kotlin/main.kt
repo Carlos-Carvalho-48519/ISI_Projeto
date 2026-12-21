@@ -10,7 +10,7 @@ data class QueryEntry(
 )
 
 fun loadQueries(resourcePath: String): Map<String, QueryEntry> {
-    val content = object {}.javaClass.getResourceAsStream(resourcePath)
+    val content = {}.javaClass.getResourceAsStream(resourcePath)
         ?.bufferedReader(Charsets.UTF_8)
         ?.readText()
         ?: error("Ficheiro nao encontrado: $resourcePath")
@@ -64,7 +64,7 @@ fun handleInsertVigia(connection: Connection) {
     // Professor não pode estar habilitado a lecionar (MINISTRA) a disciplina avaliada nesse local
     val checkConflitoMinistraSql = """
         SELECT d.Designacao
-        FROM exame e
+        FROM decorre_em e
         JOIN prova p      ON p.IdEnun = e.IdEnun
         JOIN ministra m   ON m.Codigo = p.Codigo
         JOIN disciplina d ON d.Codigo = p.Codigo
